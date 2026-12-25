@@ -3,8 +3,6 @@
 A [tinkerglass](https://tinkerglass.org) mod for DJI Goggles 3 that changes the settings of other mods by itself.
 Example: with Quality of Life installed, hide DJI's OSD only while a drone is connected.
 
-**Alpha: built and tested on a computer, not yet confirmed on goggles.**
-
 ## Making a rule
 
 Open **Triggers → Edit rules** in the tinkerglass menu, or the mod's panel in the web app:
