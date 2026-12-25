@@ -40,7 +40,7 @@ With a [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) checkout ne
 pnpm exec tsx --test ../tinkerglass-mod-triggers/test/triggers.test.ts
 pnpm tg dev check --dir=../tinkerglass-mod-triggers --target=g3
 pnpm tg dev panel --dir=../tinkerglass-mod-triggers
-pnpm tg dev pack --dir=../tinkerglass-mod-triggers --panel=out/panels/capyplivl_triggers
+pnpm tg dev pack --dir=../tinkerglass-mod-triggers --panel=out/panels/triggers
 ```
 
 The format of the rules file is described in `rules.h`.

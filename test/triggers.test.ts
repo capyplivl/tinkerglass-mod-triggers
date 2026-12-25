@@ -19,8 +19,8 @@ const TGC = join(TG, "device/runtime/common/tgc.c");
 
 const SETTINGS = [
   "tinkerglass-settings\t1",
-  "mod\tcapyplivl_triggers\tTriggers", "bool\tcapyplivl_triggers\tenabled\t1\tOn", "live\tcapyplivl_triggers\tenabled",
-  "int\tcapyplivl_triggers\trelease_s\t3\tWait\t0|30|1|s", "live\tcapyplivl_triggers\trelease_s",
+  "mod\ttriggers\tTriggers", "bool\ttriggers\tenabled\t1\tOn", "live\ttriggers\tenabled",
+  "int\ttriggers\trelease_s\t3\tWait\t0|30|1|s", "live\ttriggers\trelease_s",
   "mod\tnames\tOnly names", "string\tnames\tssid\tx\tName", "live\tnames\tssid",
   "mod\tqol\tQuality of Life",
   "bool\tqol\tbat\t0\tOSD: hide goggles battery", "live\tqol\tbat",
@@ -38,7 +38,7 @@ function root(): string {
   for (const d of ["config", "data", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
   return r;
 }
-const rulesFile = (r: string) => join(r, "data/tinkerglass/data/capyplivl_triggers/rules.txt");
+const rulesFile = (r: string) => join(r, "data/tinkerglass/data/triggers/rules.txt");
 
 function edit(r: string, keys: string, dump?: string) {
   const p = spawnSync(join(TMP, "editor"), [], {

@@ -4,7 +4,7 @@
   "sdk": "^1.6.0",
   "id": "triggers",
   "name": "Triggers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "summary": "Change other mods' settings by themselves: when the drone connects, arms, records and more.",
   "description": "Build rules by clicking, on the goggles or in the web panel: pick one or more triggers (all of them or any of them), then the settings of other mods to change while the rule applies, and what they go back to. For example, Quality of Life hides DJI's OSD only while a drone is connected. Only settings that apply live can be used; the values are checked and stored exactly as the console does it.",
   "authors": [

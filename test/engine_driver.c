@@ -30,15 +30,15 @@ static void h_log(char l, const char *c, const char *f, ...) {
     if (strstr(t, "qol:")) writes++;
     printf("%c %s %s\n", l, c, t);
 }
-static int h_cfg(const char *m, const char *k, char *o, int n) { return tgc_cfg_get(m ? m : "capyplivl_triggers", k, o, (size_t)n); }
+static int h_cfg(const char *m, const char *k, char *o, int n) { return tgc_cfg_get(m ? m : "triggers", k, o, (size_t)n); }
 static int h_path(int kind, const char *m, char *o, int n) {
     char a[400];
-    snprintf(a, sizeof a, "%s/%s", kind == TG_PATH_KIND_RUN ? TG_PATH_RUN : TG_PATH_DATA, m ? m : "capyplivl_triggers");
+    snprintf(a, sizeof a, "%s/%s", kind == TG_PATH_KIND_RUN ? TG_PATH_RUN : TG_PATH_DATA, m ? m : "triggers");
     tgc_path(o, (size_t)n, a);
     tgc_mkdirs(o, 0755);
     return (int)strlen(o);
 }
-static tg_host host = { .sdk = "x", .mod_id = "capyplivl_triggers", .log = h_log, .cfg_get = h_cfg, .path = h_path };
+static tg_host host = { .sdk = "x", .mod_id = "triggers", .log = h_log, .cfg_get = h_cfg, .path = h_path };
 
 static int64_t now = 1000;
 static void run_ms(int ms) { for (int i = 0; i < ms; i += TICK_MS) { now += TICK_MS; sample(&host); turn(now); } }
@@ -88,13 +88,13 @@ int main(void) {
     link_up = 0; run_ms(3500); CHECK(is("fcc", "Auto"));
 
     /* what cannot be: another version's value, a setting that needs a restart, a missing mod, our own */
-    rules("triggers\t1\nrule\ton\tall\nif\tnot\tconnected\nset\tqol\tfcc\tMaybe\nset\tqol\tdead\t1\nset\tgone\tx\t1\nset\tcapyplivl_triggers\tenabled\t0\nset\tqol\tair\t1\t=0\n");
+    rules("triggers\t1\nrule\ton\tall\nif\tnot\tconnected\nset\tqol\tfcc\tMaybe\nset\tqol\tdead\t1\nset\tgone\tx\t1\nset\ttriggers\tenabled\t0\nset\tqol\tair\t1\t=0\n");
     run_ms(250); CHECK(is("fcc", "Auto") && is("dead", "0") && is("air", "1"));
 
     /* switched off: given back */
-    user("capyplivl_triggers", "enabled", "0"); tg_mod_changed(TG_CHANGED_CONFIG);
+    user("triggers", "enabled", "0"); tg_mod_changed(TG_CHANGED_CONFIG);
     run_ms(250); CHECK(is("air", "0"));
-    user("capyplivl_triggers", "enabled", "1");
+    user("triggers", "enabled", "1");
 
     /* a trigger of a newer version: its rule must not apply without it */
     rules("triggers\t1\nrule\ton\tall\nif\tnot\tconnected\nif\tis\tmoon\nset\tqol\tair\t1\t=0\n");

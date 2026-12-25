@@ -17,7 +17,7 @@
 #include "tgc.h"
 #include "rules.h"
 
-#define MOD_ID "capyplivl_triggers"
+#define MOD_ID "triggers"
 #define MODS_MAX 48
 #define FIELDS_MAX 32
 #define ROWS_MAX 48

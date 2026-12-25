@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The rules by clicking, as the editor on the goggles; both write data/capyplivl_triggers/rules.txt.
+  // The rules by clicking, as the editor on the goggles; both write data/triggers/rules.txt.
   import type { PanelClient } from "#tg/panel";
   import { LIMITS, parseRules, parseSettings, printRules, TRIGGERS, type Action, type Cond, type Field, type Mod, type Rule } from "./rules.ts";
 

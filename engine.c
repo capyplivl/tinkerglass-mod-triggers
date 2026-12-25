@@ -31,7 +31,7 @@
 #include "tgc.h"
 #include "rules.h"
 
-TG_MOD("capyplivl_triggers");
+TG_MOD("triggers");
 
 #define EXPORT __attribute__((visibility("default")))
 #define TICK_MS 250

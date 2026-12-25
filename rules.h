@@ -1,5 +1,5 @@
 /*
- * rules.h — the rules file (data/capyplivl_triggers/rules.txt) and what follows from it. Shared by the
+ * rules.h — the rules file (data/triggers/rules.txt) and what follows from it. Shared by the
  * engine (engine.c), the editor on the goggles (editor.c) and the host tests; no I/O here. The web
  * panel reads and writes the same text (web/rules.ts).
  *
