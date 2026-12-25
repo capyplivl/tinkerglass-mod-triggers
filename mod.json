@@ -1,0 +1,101 @@
+{
+  "$schema": "https://tinkerglass.org/contract/mod.schema.json",
+  "schema": 3,
+  "sdk": "^1.6.0",
+  "id": "capyplivl_triggers",
+  "name": "Triggers",
+  "version": "0.1.0",
+  "summary": "Change other mods' settings by themselves: when the drone connects, arms, records and more.",
+  "description": "Build rules by clicking, on the goggles or in the web panel: pick one or more triggers (all of them or any of them), then the settings of other mods to change while the rule applies, and what they go back to. For example, Quality of Life hides DJI's OSD only while a drone is connected. Only settings that apply live can be used; the values are checked and stored exactly as the console does it.",
+  "authors": [
+    {
+      "name": "capyplivl",
+      "github": "https://github.com/capyplivl"
+    }
+  ],
+  "links": {
+    "source": "https://github.com/capyplivl/tinkerglass-mod-triggers",
+    "issues": "https://github.com/capyplivl/tinkerglass-mod-triggers/issues"
+  },
+  "license": "AGPL-3.0-or-later",
+  "platforms": {
+    "zv902": "1.0.1600"
+  },
+  "requires": {
+    "core.display": "^1.1.0"
+  },
+  "maturity": "alpha",
+  "default": false,
+  "capabilities": [
+    "changes the settings of other installed mods, as the rules you make say",
+    "reads DJI's UI state (drone link, motors, aircraft type, recording, Real View) four times a second",
+    "reads the goggles' battery level from DJI's log while a rule uses it"
+  ],
+  "build": {
+    "preload": {
+      "src": [
+        "engine.c",
+        "tgc_unit.c"
+      ]
+    },
+    "bins": {
+      "triggers": {
+        "src": [
+          "editor.c"
+        ],
+        "use": [
+          "ui"
+        ]
+      }
+    }
+  },
+  "menu": [
+    {
+      "label": "Triggers",
+      "subtitle": "When something happens, change a setting",
+      "page_label": "Edit rules",
+      "run": "triggers",
+      "priority": 300,
+      "kind": "app"
+    }
+  ],
+  "config": {
+    "enabled": {
+      "type": "bool",
+      "label": "Triggers on",
+      "default": true,
+      "live": true,
+      "help": "Off: no rule applies, and settings a rule holds go back to their otherwise value."
+    },
+    "release_s": {
+      "type": "int",
+      "label": "Wait before switching back",
+      "default": 3,
+      "min": 0,
+      "max": 30,
+      "step": 1,
+      "unit": "s",
+      "live": true,
+      "help": "How long a rule's triggers must be gone before it stops applying, so a short link loss changes nothing."
+    }
+  },
+  "data": {
+    "rules": {
+      "label": "Rules",
+      "accept": "text/plain",
+      "file": "rules.txt",
+      "max_kb": 64
+    }
+  },
+  "home": {
+    "glyph": "settings",
+    "idle": "Not running",
+    "hint": "Restart the goggles' UI"
+  },
+  "page": {
+    "status": true
+  },
+  "web": {
+    "panel": "web/Panel.svelte"
+  }
+}

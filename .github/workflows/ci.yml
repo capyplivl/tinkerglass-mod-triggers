@@ -1,0 +1,53 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # The platform commit is the published one (SDK 1.6.0): a mod built with a newer SDK does not load there.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: tinkerglass-org/tinkerglass
+          ref: 8a8686f282c089e816d9dfa0ae4c3e485abd0ec9
+          path: platform
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: platform/mods-external/triggers
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: platform
+      - name: Host tests
+        working-directory: platform
+        env:
+          TINKERGLASS: ${{ github.workspace }}/platform
+        run: pnpm exec tsx --test mods-external/triggers/test/triggers.test.ts
+      - name: Compatibility check (Goggles 3)
+        working-directory: platform
+        run: pnpm tg dev check --dir=mods-external/triggers --target=g3 --strict
+  build:
+    if: github.ref_type != 'tag'
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-build.yaml@8a8686f282c089e816d9dfa0ae4c3e485abd0ec9
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@8a8686f282c089e816d9dfa0ae4c3e485abd0ec9
