@@ -2,7 +2,7 @@
   "$schema": "https://tinkerglass.org/contract/mod.schema.json",
   "schema": 3,
   "sdk": "^1.6.0",
-  "id": "capyplivl_triggers",
+  "id": "triggers",
   "name": "Triggers",
   "version": "0.1.0",
   "summary": "Change other mods' settings by themselves: when the drone connects, arms, records and more.",
