@@ -4,9 +4,9 @@
   "sdk": "^1.6.0",
   "id": "triggers",
   "name": "Triggers",
-  "version": "0.1.1",
-  "summary": "Change other mods' settings by themselves: when the drone connects, arms, records and more.",
-  "description": "Build rules by clicking, on the goggles or in the web panel: pick one or more triggers (all of them or any of them), then the settings of other mods to change while the rule applies, and what they go back to. For example, Quality of Life hides DJI's OSD only while a drone is connected. Only settings that apply live can be used; the values are checked and stored exactly as the console does it.",
+  "version": "0.2.0",
+  "summary": "Change other mods by themselves: when the drone connects, another mod turns on, a controller switch moves and more.",
+  "description": "Build rules by clicking, on the goggles or in the web panel: pick one or more triggers (all of them or any of them), then what to change in other mods while the rule applies, and what it goes back to. For example, Quality of Life hides DJI's OSD only while a drone is connected, a mod turns on together with another one, or a switch on your controller changes a setting. The controller needs the ELRS Joy mod, and StickTime must be turned off: only one mod at a time can read the controller. Only settings that apply live can be changed; the values are checked and stored exactly as the console does it.",
   "authors": [
     {
       "name": "capyplivl",
@@ -27,9 +27,11 @@
   "maturity": "alpha",
   "default": false,
   "capabilities": [
-    "changes the settings of other installed mods, as the rules you make say",
+    "changes the settings of other installed mods, switches them on and off and runs their actions, as the rules you make say",
     "reads DJI's UI state (drone link, motors, aircraft type, recording, Real View) four times a second",
-    "reads the goggles' battery level from DJI's log while a rule uses it"
+    "reads other mods' settings and switches, and the text of the flight controller's OSD, while a rule uses them",
+    "reads the controller's channels from the ELRS Joy mod while a rule uses them (turn StickTime off then)",
+    "reads the goggles' battery from DJI's log and the processor's temperature while a rule uses them"
   ],
   "build": {
     "preload": {
@@ -76,7 +78,7 @@
       "step": 1,
       "unit": "s",
       "live": true,
-      "help": "How long a rule's triggers must be gone before it stops applying, so a short link loss changes nothing."
+      "help": "How long a trigger must be gone before it counts as gone, so a short link loss changes nothing. The controller and other mods count at once."
     }
   },
   "data": {

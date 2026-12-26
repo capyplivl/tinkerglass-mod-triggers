@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseRules, printRules } from "../web/rules.ts";
+import { loops, parseRules, parseSettings, printRules } from "../web/rules.ts";
 
 const MOD = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TG = resolve(process.env.TINKERGLASS ?? join(MOD, "../tinkerglass"));
@@ -27,7 +27,17 @@ const SETTINGS = [
   "bool\tqol\tair\t0\tOSD: hide aircraft telemetry", "live\tqol\tair",
   "bool\tqol\tdead\t0\tNeeds a restart",
   "enum\tqol\tfcc\tAuto\tFCC mode\tAuto|Off|On", "live\tqol\tfcc",
-  "mod\tsounds\tButton sounds", "int\tsounds\tvolume\t50\tBuzzer volume\t10|200|10|%", "live\tsounds\tvolume", "",
+  "mod\tsounds\tButton sounds", "int\tsounds\tvolume\t50\tBuzzer volume\t10|200|10|%", "live\tsounds\tvolume",
+  "mod\tnetwork\tNetwork", "mod\tbackpack\tBackpack", "mod\tscreencast\tScreen Cast", "mod\tguerradr_elrs_joy\tELRS Joy", "",
+].join("\n");
+const MENU = [
+  "core.settings.0\t1\ttinkerglass\t\t\tmods/core.settings/bin/x\t\ttoggle\tx",
+  "triggers.0\t300\tTriggers\t\t\tmods/triggers/bin/triggers\t\tapp\t",
+  "network.0\t10\tNetwork\t\t\tmods/network/bin/network\ttoggle\ttoggle\tnetwork/network.state",
+  "backpack.0\t10\tELRS Backpack\t\t\tmods/backpack/bin/backpack\ttoggle\ttoggle\tbackpack/backpack.state",
+  "backpack.1\t11\tRecenter head tracking\t\t\tmods/backpack/bin/backpack\trecenter\taction\t",
+  "screencast.0\t12\tScreen Cast\t\t\tmods/screencast/bin/screencast_bridge\t\ttoggle\tnetwork/cast",
+  "guerradr_elrs_joy.0\t320\tELRS Joy\t\t\tmods/guerradr_elrs_joy/bin/elrs_joyd\ttoggle\ttoggle\tguerradr_elrs_joy/daemon.pid", "",
 ].join("\n");
 
 function root(): string {
@@ -35,7 +45,8 @@ function root(): string {
   mkdirSync(join(r, "vendor/tinkerglass/v1"), { recursive: true });
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
   writeFileSync(join(r, "vendor/tinkerglass/v1/settings"), SETTINGS);
-  for (const d of ["config", "data", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
+  writeFileSync(join(r, "vendor/tinkerglass/v1/menu"), MENU);
+  for (const d of ["config", "data", "run/display", "run/menu", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
   return r;
 }
 const rulesFile = (r: string) => join(r, "data/tinkerglass/data/triggers/rules.txt");
@@ -94,4 +105,37 @@ test("the panel reads and writes what the editor does", () => {
   assert.equal(edit(r, "OK,BACK,BACK"), text);
   assert.equal(parseRules("triggers\t1\nrule\ton\tall\nif\tis\tmoon\nset\tqol\tbat\t1\n")[0].on, false);
   assert.throws(() => parseRules("garbage"));
+});
+
+test("the editor: a controller switch as a button turns a mod on", () => {
+  const r = root();
+  // trigger 9 (Controller), CH5, High; the setting: Network, its switch; then "Applies"
+  const text = edit(r, `OK,DOWN,OK,${"DOWN,".repeat(8)}OK,OK,OK,DOWN,DOWN,OK,DOWN,DOWN,OK,OK,BACK,DOWN,DOWN,RIGHT,BACK,BACK`);
+  assert.equal(text, "triggers\t1\nrule\ton\tall\ttoggle\nif\tis\trc\t5\t3\nset\tnetwork\t@0\t1\t=0\n");
+});
+
+test("the editor: when another mod is on, run an action", () => {
+  // trigger 11 (Another mod), Network (the third: Quality of Life, Button sounds), its switch, On; Backpack's second entry
+  const text = edit(root(), `OK,DOWN,OK,${"DOWN,".repeat(10)}OK,DOWN,DOWN,OK,OK,OK,DOWN,DOWN,OK,DOWN,DOWN,DOWN,OK,DOWN,OK,BACK,BACK`);
+  assert.equal(text, "triggers\t1\nrule\ton\tall\nif\tis\tsetting\tnetwork\t@0\t1\nset\tbackpack\t!1\t1\n");
+});
+
+test("the new triggers go through the panel and the editor unchanged; loops are seen; the menu is read", () => {
+  const text = "triggers\t1\nrule\ton\tall\ttoggle\nif\tis\trc\t5\t3\nif\tnot\trc_link\nif\tis\tsetting\tqol\tfcc\tOff\nif\tis\tosd\tLOW BATTERY\nif\tis\tflight\t3\nif\tnot\ttemp\t80\nset\tnetwork\t@0\t1\t=0\nset\tbackpack\t!1\t1\n";
+  const rules = parseRules(text);
+  assert.equal(printRules(rules), text);
+  const r = root();
+  mkdirSync(dirname(rulesFile(r)), { recursive: true });
+  writeFileSync(rulesFile(r), text);
+  assert.equal(edit(r, "OK,BACK,BACK"), text);
+  for (const bad of ["rc\t17\t1", "rc\t5\t4", "setting\tqol\t!0\t1", "osd\t", "flight\tx", "connected\t1"])
+    assert.equal(parseRules(`triggers\t1\nrule\ton\tall\nif\tis\t${bad}\n`)[0].on, false, bad);
+  assert.equal(parseRules("triggers\t1\nrule\ton\tall\tmoon\n")[0].on, false);
+  assert.deepEqual(loops(rules), [false]);
+  assert.deepEqual(loops(parseRules("triggers\t1\nrule\ton\tall\nif\tis\tsetting\ta\tx\t1\nset\tb\ty\t1\nrule\ton\tall\nif\tis\tsetting\tb\ty\t1\nset\ta\tx\t1\nrule\ton\tall\nif\tis\trc_link\nset\tguerradr_elrs_joy\t@0\t0\n")), [true, true, true]);
+  const mods = parseSettings(SETTINGS, MENU, "triggers");
+  assert.deepEqual(mods.map((m) => m.id), ["names", "qol", "sounds", "network", "backpack", "screencast", "guerradr_elrs_joy"].filter((m) => m !== "names"));
+  assert.deepEqual(mods.find((m) => m.id === "backpack")!.fields.map((f) => [f.key, f.type, f.label]),
+    [["@0", "bool", "Switch: ELRS Backpack"], ["!1", "action", "Run: Recenter head tracking"]]);
+  assert.equal(mods.find((m) => m.id === "qol")!.fields.find((f) => f.key === "dead")!.live, false);
 });

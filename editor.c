@@ -1,9 +1,9 @@
 /*
  * triggers — the rule editor on the goggles (Mods > Triggers > Edit rules).
  *
- * Rules are made by picking from lists only: triggers, a mod, one of its live settings, its values.
- * What can be picked comes from the installed mods' settings (tgc_cfg_fields), so a new mod needs
- * nothing here. The rules file is written when a rule's page is left; the engine picks it up within
+ * Rules are made by picking from lists only: triggers, a mod, one of its live settings or its switch, the
+ * values. What can be picked comes from the installed mods' settings (tgc_cfg_fields) and menu entries
+ * (entries.h), so a new mod needs nothing here. The rules file is written when a rule's page is left; the engine picks it up within
  * half a second.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -16,15 +16,18 @@
 #include "tg_ui.h"
 #include "tgc.h"
 #include "rules.h"
+#include "entries.h"
 
 #define MOD_ID "triggers"
 #define MODS_MAX 48
-#define FIELDS_MAX 32
+#define FIELDS_MAX 44
 #define ROWS_MAX 48
 #define POLL_MS 1000
 #define NOTE_MS 2500
 
-typedef struct { char id[34], name[64]; } mod_t;
+#define STICKTIME "Turn StickTime off: only one mod at a time can read the controller"
+
+typedef struct { char id[34], name[64]; int sets, reads; } mod_t;      /* has something to set, to be a trigger */
 
 static rules_t g_rules;
 static mod_t g_mods[MODS_MAX];
@@ -64,7 +67,19 @@ static void rules_save(void) {
     if (g_note_failed) tgc_log('E', MOD_ID, "cannot save the rules: %s", n < 0 ? "too long" : strerror(errno));
 }
 
-/* The mods with at least one setting a rule can change, by the names the console shows. */
+/* A mod's settings, then its switch and actions. */
+static int fields_of(const char *mod, tgc_cfg_field *f, int max) {
+    int n = tgc_cfg_fields(mod, f, max);
+    if (n < 0) n = 0;
+    if (n > max) n = max;
+    for (int i = 0; i < g_nentries && n < max; i++)
+        if (!strcmp(g_entry[i].mod, mod)) entry_field(&g_entry[i], &f[n++]);
+    return n;
+}
+static int can_set(const tgc_cfg_field *f) { return f->live && strcmp(f->type, "string"); }
+static int can_read(const tgc_cfg_field *f) { return strcmp(f->type, "string") && strcmp(f->type, "action"); }
+
+/* The mods with something to pick, by the names the console shows. */
 static void mods_load(void) {
     static char text[65536];
     static tgc_cfg_field f[FIELDS_MAX];
@@ -76,10 +91,12 @@ static void mods_load(void) {
         if (next) *next++ = 0;
         char *t[4];
         if (rules_split(line, t, 4) != 3 || strcmp(t[0], "mod") || !strcmp(t[1], MOD_ID)) continue;
-        int usable = 0;
-        for (int i = 0, n = tgc_cfg_fields(t[1], f, FIELDS_MAX); i < n; i++) usable += f[i].live && strcmp(f[i].type, "string");
-        if (!usable) continue;
+        int sets = 0, reads = 0;
+        for (int i = 0, n = fields_of(t[1], f, FIELDS_MAX); i < n; i++) { sets += can_set(&f[i]); reads += can_read(&f[i]); }
+        if (!sets && !reads) continue;
         mod_t *m = &g_mods[g_nmods++];
+        m->sets = sets;
+        m->reads = reads;
         snprintf(m->id, sizeof m->id, "%s", t[1]);
         snprintf(m->name, sizeof m->name, "%s", t[2]);
     }
@@ -138,7 +155,8 @@ static int option_int(const tgc_cfg_field *f, int i, int dflt) {
 /* as the pilot reads it: On, 35 %, the option itself */
 static void value_text(const tgc_cfg_field *f, const char *v, char *out, size_t n) {
     char unit[24] = "";
-    if (f && !strcmp(f->type, "bool")) snprintf(out, n, "%s", v[0] == '1' ? "On" : "Off");
+    if (f && !strcmp(f->type, "action")) snprintf(out, n, "Run once");
+    else if (f && !strcmp(f->type, "bool")) snprintf(out, n, "%s", v[0] == '1' ? "On" : "Off");
     else if (f && !strcmp(f->type, "int") && option(f, 3, unit, sizeof unit)) snprintf(out, n, "%s %s", v, unit);
     else snprintf(out, n, "%s", v);
 }
@@ -159,9 +177,28 @@ static int value_step(const tgc_cfg_field *f, char *v, size_t n, int dir) {
     return count > 0;
 }
 
+/* A condition as the pilot reads it: what it looks at, and what that must be. */
+static void cond_label(const rule_cond *c, char *out, size_t n) {
+    tgc_cfg_field f;
+    if (c->trigger == T_RC) snprintf(out, n, "Controller CH%d", c->arg);
+    else if (c->trigger == T_SETTING) snprintf(out, n, "%s: %s", mod_name(c->mod), any_field(c->mod, c->key, &f) ? f.label : c->key);
+    else snprintf(out, n, "%s", c->trigger < T_COUNT ? TRIGGERS[c->trigger].label : "Unknown trigger");
+}
+static void cond_value(const rule_cond *c, char *out, size_t n) {
+    tgc_cfg_field f;
+    char v[TGC_CFG_VALUE + 24];
+    if (c->trigger == T_RC) snprintf(out, n, "%s%s", c->neg ? "not " : "", RC_POS[c->pos]);
+    else if (c->trigger == T_SETTING) {
+        int known = any_field(c->mod, c->key, &f), number = known && !strcmp(f.type, "int");
+        value_text(known ? &f : NULL, c->text, v, sizeof v);
+        snprintf(out, n, "%s%s", number ? c->neg ? "below " : "at least " : c->neg ? "not " : "", v);
+    } else cond_state(c, out, n);
+}
+
 /* What a rule is likely to be made for: the other state of a switch or a list; it goes back to today's. */
 static void set_defaults(rule_set *s, const tgc_cfg_field *f) {
-    if (tgc_cfg_get(s->mod, s->key, s->other, sizeof s->other) < 0) snprintf(s->other, sizeof s->other, "%s", f->def);
+    if (!strcmp(f->type, "action")) { strcpy(s->then, "1"); s->other[0] = 0; s->keep = 1; return; }
+    if (any_get(s->mod, s->key, s->other, sizeof s->other) < 0) snprintf(s->other, sizeof s->other, "%s", f->def);
     snprintf(s->then, sizeof s->then, "%s", s->other);
     if (!strcmp(f->type, "bool")) { strcpy(s->then, "1"); strcpy(s->other, "0"); }
     else if (!value_step(f, s->then, sizeof s->then, 1)) value_step(f, s->then, sizeof s->then, -1);
@@ -266,6 +303,75 @@ static int choose(const char *title, const char *const *names, const char *const
 
 /* ---- picking --------------------------------------------------------------- */
 
+/* one of the steps, or -1 */
+static int pick_step(const char *title, const char *fmt, const int *steps, int n, int now) {
+    char text[16][24];
+    const char *a[16];
+    int cur = 0;
+    for (int i = 0; i < n; i++) {
+        snprintf(text[i], sizeof text[i], fmt, steps[i]);
+        a[i] = text[i];
+        if (steps[i] == now) cur = i;
+    }
+    int i = choose(title, a, NULL, n, cur);
+    return i < 0 ? -1 : steps[i];
+}
+
+/* A mod with something to set, or to read. Its index, or -1. */
+static int pick_mod(const char *now, int reads) {
+    const char *names[MODS_MAX];
+    int at[MODS_MAX], n = 0, cur = 0;
+    for (int i = 0; i < g_nmods; i++) {
+        if (!(reads ? g_mods[i].reads : g_mods[i].sets)) continue;
+        if (!strcmp(g_mods[i].id, now)) cur = n;
+        names[n] = g_mods[i].name;
+        at[n++] = i;
+    }
+    int k = choose("Choose a mod", names, NULL, n, cur);
+    return k < 0 ? -1 : at[k];
+}
+
+/* Another mod's setting as a trigger: whose, which, its value. */
+static int pick_state(rule_cond *c, const rule_cond *old) {
+    static tgc_cfg_field f[FIELDS_MAX];
+    static char text[ROWS_MAX][64], value[ROWS_MAX][RULE_VALUE];
+    const char *names[ROWS_MAX];
+    int at[FIELDS_MAX], n = 0, cur = 0, m = pick_mod(old->mod, 1);
+    if (m < 0) return -1;
+    for (int i = 0, count = fields_of(g_mods[m].id, f, FIELDS_MAX); i < count; i++) {
+        if (!can_read(&f[i])) continue;
+        if (!strcmp(old->mod, g_mods[m].id) && !strcmp(old->key, f[i].key)) cur = n;
+        names[n] = f[i].label;
+        at[n++] = i;
+    }
+    int k = choose(g_mods[m].name, names, NULL, n, cur);
+    if (k < 0) return -1;
+    const tgc_cfg_field *w = &f[at[k]];
+    int number = !strcmp(w->type, "int");
+    n = 0;
+    if (number) {
+        int lo = option_int(w, 0, 0), hi = option_int(w, 1, 100), step = option_int(w, 2, 1);
+        if (step < 1) step = 1;
+        int skip = ((hi - lo) / step + ROWS_MAX) / ROWS_MAX;        /* so many of its steps to a row */
+        for (int v = lo; v <= hi && n < ROWS_MAX; v += step * skip) snprintf(value[n++], sizeof value[0], "%d", v);
+    } else if (!strcmp(w->type, "bool")) { strcpy(value[n++], "1"); strcpy(value[n++], "0"); }
+    else while (n < ROWS_MAX && option(w, n, value[n], sizeof value[0])) n++;
+    cur = 0;
+    for (int i = 0; i < n; i++) {
+        char t[TGC_CFG_VALUE + 24];
+        value_text(w, value[i], t, sizeof t);
+        snprintf(text[i], sizeof text[i], "%s%.48s", number ? "At least " : "", t);
+        names[i] = text[i];
+        if (!strcmp(old->text, value[i])) cur = i;
+    }
+    int i = choose(w->label, names, NULL, n, cur);
+    if (i < 0) return -1;
+    snprintf(c->mod, sizeof c->mod, "%s", g_mods[m].id);
+    snprintf(c->key, sizeof c->key, "%s", w->key);
+    snprintf(c->text, sizeof c->text, "%s", value[i]);
+    return 0;
+}
+
 static int pick_trigger(rule_cond *c) {
     static const char *const about[T_COUNT] = {
         [T_CONNECTED] = "The video link to a drone or air unit is up",
@@ -276,57 +382,78 @@ static int pick_trigger(rule_cond *c) {
         [T_REAL_VIEW] = "The front cameras' view is open",
         [T_ANALOG] = "The Analog mod receives instead of O4",
         [T_BATTERY] = "The charge of the goggles' battery",
+        [T_RC] = "A switch or stick, through the ELRS Joy mod. Turn StickTime off",
+        [T_RC_LINK] = "ELRS Joy receives the controller. Turn StickTime off",
+        [T_SETTING] = "Another mod is switched on, or one of its settings is so",
+        [T_OSD] = "The drone's OSD shows a flight mode or a warning (Betaflight, INAV)",
+        [T_FLIGHT] = "Minutes since the motors were armed",
+        [T_CHARGING] = "The goggles' battery charges",
+        [T_TEMP] = "The processor's temperature",
     };
     const char *names[T_COUNT];
     for (int i = 0; i < T_COUNT; i++) names[i] = TRIGGERS[i].label;
     int t = choose("Choose a trigger", names, about, T_COUNT, c->trigger < T_COUNT ? c->trigger : 0);
     if (t < 0) return -1;
-    int arg = 0;
+    rule_cond c2 = { .trigger = t, .neg = c->trigger == t ? c->neg : 0 };
+    const int arg = c->trigger == t ? c->arg : 0;
     if (t == T_AIRCRAFT) {
         const char *a[NAIRCRAFT];
         int cur = 0;
-        for (int i = 0; i < NAIRCRAFT; i++) { a[i] = AIRCRAFT[i].name; if (c->trigger == t && AIRCRAFT[i].type == c->arg) cur = i; }
+        for (int i = 0; i < NAIRCRAFT; i++) { a[i] = AIRCRAFT[i].name; if (AIRCRAFT[i].type == arg) cur = i; }
         int i = choose("Which drone", a, NULL, NAIRCRAFT, cur);
         if (i < 0) return -1;
-        arg = AIRCRAFT[i].type;
+        c2.arg = AIRCRAFT[i].type;
     } else if (t == T_BATTERY) {
-        char text[NBATTERY][24];
-        const char *a[NBATTERY];
-        int cur = 2;
-        for (int i = 0; i < NBATTERY; i++) {
-            snprintf(text[i], sizeof text[i], "Below %d %%", BATTERY_STEPS[i]);
-            a[i] = text[i];
-            if (c->trigger == t && BATTERY_STEPS[i] == c->arg) cur = i;
-        }
-        int i = choose("Goggles battery", a, NULL, NBATTERY, cur);
+        if ((c2.arg = pick_step("Goggles battery", "Below %d %%", BATTERY_STEPS, NBATTERY, arg ? arg : 30)) < 0) return -1;
+    } else if (t == T_FLIGHT) {
+        if ((c2.arg = pick_step("Flight time", "Over %d min", FLIGHT_STEPS, NFLIGHT, arg ? arg : 3)) < 0) return -1;
+    } else if (t == T_TEMP) {
+        if ((c2.arg = pick_step("Goggles temperature", "Over %d °C", TEMP_STEPS, NTEMP, arg ? arg : 75)) < 0) return -1;
+    } else if (t == T_OSD) {
+        int cur = 0;
+        for (int i = 0; i < NOSD && c->trigger == t; i++) if (!strcmp(OSD_TEXTS[i], c->text)) cur = i;
+        int i = choose("The OSD shows", OSD_TEXTS, NULL, NOSD, cur);
         if (i < 0) return -1;
-        arg = BATTERY_STEPS[i];
-    }
-    *c = (rule_cond){ .trigger = t, .arg = arg, .neg = c->trigger == t ? c->neg : 0 };
+        strcpy(c2.text, OSD_TEXTS[i]);
+    } else if (t == T_RC) {
+        static const char *const sticks[] = { "roll", "pitch", "throttle", "yaw" };
+        static const char *const where[] = { "Low", "Middle", "High" };
+        char text[RC_CHANNELS][32];
+        const char *a[RC_CHANNELS];
+        for (int i = 0; i < RC_CHANNELS; i++) {
+            snprintf(text[i], sizeof text[i], i < 4 ? "CH%d (%s)" : "CH%d", i + 1, i < 4 ? sticks[i] : "");
+            a[i] = text[i];
+        }
+        int i = choose("Which channel", a, NULL, RC_CHANNELS, arg ? arg - 1 : 4);
+        if (i < 0) return -1;
+        int p = choose("In which position", where, NULL, 3, arg ? c->pos - 1 : 2);
+        if (p < 0) return -1;
+        c2.arg = i + 1;
+        c2.pos = p + 1;
+    } else if (t == T_SETTING && pick_state(&c2, c) < 0) return -1;
+    *c = c2;
     return 0;
 }
 
 static int pick_setting(rule_set *s, const rule_t *r) {
     static tgc_cfg_field f[FIELDS_MAX];
     static char now[FIELDS_MAX][64];
-    const char *names[MODS_MAX], *details[FIELDS_MAX];
-    int at[FIELDS_MAX], cur = 0;
-    for (int i = 0; i < g_nmods; i++) { names[i] = g_mods[i].name; if (!strcmp(g_mods[i].id, s->mod)) cur = i; }
-    int m = choose("Choose a mod", names, NULL, g_nmods, cur);
+    const char *names[FIELDS_MAX], *details[FIELDS_MAX];
+    int at[FIELDS_MAX], cur = 0, m = pick_mod(s->mod, 0);
     if (m < 0) return -1;
-    int count = tgc_cfg_fields(g_mods[m].id, f, FIELDS_MAX), n = 0;
-    cur = 0;
+    int count = fields_of(g_mods[m].id, f, FIELDS_MAX), n = 0;
     for (int i = 0; i < count; i++) {
-        if (!f[i].live || !strcmp(f[i].type, "string")) continue;
+        if (!can_set(&f[i])) continue;
         int taken = 0;          /* one rule cannot want two values of a setting */
         for (int k = 0; k < r->nsets; k++)
             taken |= &r->s[k] != s && !strcmp(r->s[k].mod, g_mods[m].id) && !strcmp(r->s[k].key, f[i].key);
         if (taken) continue;
         char v[TGC_CFG_VALUE], t[TGC_CFG_VALUE + 24];
-        if (tgc_cfg_get(g_mods[m].id, f[i].key, v, sizeof v) < 0) snprintf(v, sizeof v, "%s", f[i].def);
+        if (any_get(g_mods[m].id, f[i].key, v, sizeof v) < 0) snprintf(v, sizeof v, "%s", f[i].def);
         value_text(&f[i], v, t, sizeof t);
         snprintf(now[n], sizeof now[n], "Now: %.50s", t);
         if (!strcmp(s->mod, g_mods[m].id) && !strcmp(s->key, f[i].key)) cur = n;
+        if (!strcmp(f[i].type, "action")) strcpy(now[n], "Once, each time the triggers are met");
         details[n] = now[n];
         names[n] = f[i].label;
         at[n++] = i;
@@ -372,19 +499,19 @@ static void set_step(rule_set *s, const tgc_cfg_field *f, int other, int dir) {
 static void edit_set(rule_t *r, int i) {
     enum { WHICH, THEN, OTHER, REMOVE };
     static view_t v;
-    v.sel = 1;
+    v.sel = *r->s[i].key != '!';
     while (!g_exit) {
         rule_set *s = &r->s[i];
         tgc_cfg_field f;
         char t[TGC_CFG_VALUE + 32];
-        int known = tgc_cfg_field_get(s->mod, s->key, &f);
+        int known = any_field(s->mod, s->key, &f);
         v.n = 0;
         v.title = mod_name(s->mod);
         v.status = NULL;
         v.hint = "BACK  done";
         tg_ui_item *it = row(&v, TG_ITEM_SUBMENU, WHICH, known ? f.label : s->key);
         row_detail(&v, it, known ? "Change another setting instead" : "Not installed: this does nothing. OK chooses another");
-        if (known) {
+        if (known && *s->key != '!') {
             it = row(&v, TG_ITEM_CHOICE, THEN, "While the rule applies");
             value_text(&f, s->then, t, sizeof t);
             row_value(&v, it, t);
@@ -413,14 +540,16 @@ static int complete(const rule_t *r) { return r->nconds && r->nsets; }
 /* The trigger's row: OK changes or removes it, left and right turn it round. */
 static void cond_menu(rule_t *r, int i) {
     static const char *const opts[] = { "Choose another trigger", "Remove this trigger" };
-    int k = tg_ui_dropdown(U, TRIGGERS[r->c[i].trigger < T_COUNT ? r->c[i].trigger : 0].label, opts, 2, 0);
+    char label[96];
+    cond_label(&r->c[i], label, sizeof label);
+    int k = tg_ui_dropdown(U, label, opts, 2, 0);
     if (k == -2) g_exit = 1;
     else if (k == 0) pick_trigger(&r->c[i]);
     else if (k == 1) drop_cond(r, i);
 }
 
 static void edit_rule(int index) {
-    enum { ON, MATCH, ADD_COND, ADD_SET, UP, DELETE, COND = 100, SET = 200 };
+    enum { ON, MATCH, ADD_COND, ADD_SET, MODE, UP, DELETE, COND = 100, SET = 200 };
     static view_t v;
     v.sel = 0;
     while (!g_exit) {
@@ -429,7 +558,8 @@ static void edit_rule(int index) {
         snprintf(title, sizeof title, "Rule %d", index + 1);
         v.n = 0;
         v.title = title;
-        v.status = complete(r) ? NULL : "not complete yet";
+        rules_loops(&g_rules);
+        v.status = r->loop ? "it changes its own trigger: does nothing" : complete(r) ? NULL : "not complete yet";
         v.hint = "BACK  save";
         tg_ui_item *it = row(&v, TG_ITEM_TOGGLE, ON, "Rule is on");
         row_value(&v, it, r->on ? "1" : "0");
@@ -440,25 +570,32 @@ static void edit_rule(int index) {
         }
         for (int i = 0; i < r->nconds; i++) {
             const rule_cond *c = &r->c[i];
-            it = row(&v, TG_ITEM_CHOICE, COND + i, c->trigger < T_COUNT ? TRIGGERS[c->trigger].label : "Unknown trigger");
-            cond_state(c, t, sizeof t);
+            cond_label(c, t, sizeof t);
+            it = row(&v, TG_ITEM_CHOICE, COND + i, t);
+            cond_value(c, t, sizeof t);
             row_value(&v, it, t);
         }
+        int rc = 0;
+        for (int i = 0; i < r->nconds; i++) rc |= r->c[i].trigger == T_RC || r->c[i].trigger == T_RC_LINK;
+        if (rc) row(&v, TG_ITEM_NOTE, -1, STICKTIME);
         if (r->nconds < CONDS_MAX) row(&v, TG_ITEM_ACTION, ADD_COND, r->nconds ? "Add another trigger" : "Add a trigger");
         row(&v, TG_ITEM_HEADER, -1, "THEN SET");
         for (int i = 0; i < r->nsets; i++) {
             const rule_set *s = &r->s[i];
             tgc_cfg_field f;
-            int known = tgc_cfg_field_get(s->mod, s->key, &f);
+            int known = any_field(s->mod, s->key, &f);
             it = row(&v, TG_ITEM_SUBMENU, SET + i, known ? f.label : s->key);
             value_text(known ? &f : NULL, s->then, a, sizeof a);
             value_text(known ? &f : NULL, s->other, b, sizeof b);
-            snprintf(t, sizeof t, "%s  ·  otherwise %s%s", mod_name(s->mod), s->keep ? "left as it is" : b, known ? "" : "  ·  not installed");
+            snprintf(t, sizeof t, "%s  ·  otherwise %s%s", mod_name(s->mod), *s->key == '!' ? "nothing" : s->keep ? "left as it is" : b, known ? "" : "  ·  not installed");
             row_detail(&v, it, t);
             row_value(&v, it, a);
         }
         if (r->nsets < SETS_MAX) row(&v, TG_ITEM_ACTION, ADD_SET, r->nsets ? "Add another setting" : "Add a setting");
         row(&v, TG_ITEM_HEADER, -1, "THIS RULE");
+        it = row(&v, TG_ITEM_CHOICE, MODE, "Applies");
+        row_value(&v, it, r->toggle ? "on / off each time" : "while met");
+        row_detail(&v, it, r->toggle ? "The triggers switch it on, and off the next time, as a button" : "As long as the triggers are met");
         if (index) row_detail(&v, row(&v, TG_ITEM_ACTION, UP, "Move up"), "The first rule that applies decides a setting");
         row(&v, TG_ITEM_ACTION, DELETE, "Delete this rule")->danger = 1;
         show(&v);
@@ -468,6 +605,7 @@ static void edit_rule(int index) {
         if (k == TG_UI_NONE) continue;
         if (what == ON && (ok || k == TG_UI_LEFT)) r->on = !r->on;
         else if (what == MATCH && (ok || k == TG_UI_LEFT)) r->any = !r->any;
+        else if (what == MODE && (ok || k == TG_UI_LEFT)) r->toggle = !r->toggle;
         else if (what >= SET && ok) edit_set(r, what - SET);
         else if (what >= COND && what < SET) {
             if (k == TG_UI_OK) cond_menu(r, what - COND);
@@ -483,7 +621,7 @@ static void edit_rule(int index) {
             rule_set s;
             memset(&s, 0, sizeof s);
             if (r->nsets) snprintf(s.mod, sizeof s.mod, "%s", r->s[r->nsets - 1].mod);
-            if (pick_setting(&s, r) == 0) { r->s[r->nsets++] = s; edit_set(r, r->nsets - 1); }
+            if (pick_setting(&s, r) == 0) { r->s[r->nsets++] = s; if (*s.key != '!') edit_set(r, r->nsets - 1); }
         } else if (what == UP && k == TG_UI_OK) {
             static rule_t tmp;
             tmp = g_rules.r[index - 1];
@@ -511,8 +649,11 @@ static void rule_title(const rule_t *r, char *out, size_t n) {
     size_t len = 0;
     out[0] = 0;
     for (int i = 0; i < r->nconds && len < n; i++) {
-        char t[96];
-        cond_text(&r->c[i], t, sizeof t);
+        char t[194];
+        char what[96], is[96];
+        cond_label(&r->c[i], what, sizeof what);
+        cond_value(&r->c[i], is, sizeof is);
+        snprintf(t, sizeof t, "%s %s", what, is);
         len += (size_t)snprintf(out + len, n - len, "%s%s", i ? r->any ? " or " : " and " : "", t);
     }
 }
@@ -522,7 +663,7 @@ static void rule_detail(const rule_t *r, char *out, size_t n) {
     tgc_cfg_field f;
     char v[TGC_CFG_VALUE + 24];
     const rule_set *s = &r->s[0];
-    int known = tgc_cfg_field_get(s->mod, s->key, &f);
+    int known = any_field(s->mod, s->key, &f);
     value_text(known ? &f : NULL, s->then, v, sizeof v);
     int len = snprintf(out, n, "%s: %s", known ? f.label : s->key, v);
     if (r->nsets > 1 && len > 0 && (size_t)len < n) snprintf(out + len, n - (size_t)len, "  ·  %d more", r->nsets - 1);
@@ -533,6 +674,7 @@ int main(void) {
     static view_t v;
     g_live = -1;
     int bad = rules_load() < 0;
+    entries_load(MOD_ID);
     mods_load();
     live_load();
     U = tg_ui_open_popup(MOD_ID);
@@ -546,6 +688,7 @@ int main(void) {
         v.title = "Triggers";
         v.status = NULL;
         v.hint = "BACK  close";
+        rules_loops(&g_rules);
         for (int i = 0; i < g_rules.n; i++) {
             const rule_t *r = &g_rules.r[i];
             char t[160];
@@ -555,7 +698,7 @@ int main(void) {
             row_detail(&v, it, t);
             const int held = r->on && complete(r) && g_held[i] == 1;
             it->dot = held ? TG_UI_DOT_GREEN : TG_UI_DOT_GREY;
-            row_value(&v, it, !r->on ? "off" : !complete(r) ? "not complete" : held ? "active" : "");
+            row_value(&v, it, !r->on ? "off" : !complete(r) ? "not complete" : r->loop ? "changes itself" : held ? "active" : "");
         }
         if (!g_rules.n) row(&v, TG_ITEM_NOTE, -1, "A rule changes other mods' settings while its triggers are met.");
         if (g_rules.n < RULES_MAX) row(&v, TG_ITEM_ACTION, NEW, "New rule");
