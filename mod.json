@@ -4,7 +4,7 @@
   "sdk": "^1.6.0",
   "id": "triggers",
   "name": "Triggers",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "summary": "Change other mods by themselves: when the drone connects, another mod turns on, a controller switch moves and more.",
   "description": "Build rules by clicking, on the goggles or in the web panel: pick one or more triggers (all of them or any of them), then what to change in other mods while the rule applies, and what it goes back to. For example, Quality of Life hides DJI's OSD only while a drone is connected, a mod turns on together with another one, or a switch on your controller changes a setting. The controller needs the ELRS Joy mod, and StickTime must be turned off: only one mod at a time can read the controller. Only settings that apply live can be changed; the values are checked and stored exactly as the console does it.",
   "authors": [
@@ -24,7 +24,7 @@
   "requires": {
     "core.display": "^1.1.0"
   },
-  "maturity": "alpha",
+  "maturity": "beta",
   "default": false,
   "capabilities": [
     "changes the settings of other installed mods, switches them on and off and runs their actions, as the rules you make say",
